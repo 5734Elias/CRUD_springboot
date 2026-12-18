@@ -8,7 +8,9 @@ RUN chmod +x mvnw && ./mvnw -B -DskipTests package
 
 FROM eclipse-temurin:21-jre-alpine AS runtime
 WORKDIR /app
-RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+RUN apk update && apk upgrade --no-cache \
+  && addgroup -S appgroup \
+  && adduser -S appuser -G appgroup
 COPY --from=build /workspace/target/auth-crud-springboot-1.0.0.jar app.jar
 USER appuser
 EXPOSE 8080
