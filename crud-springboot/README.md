@@ -1,56 +1,24 @@
-# Auth CRUD (Spring Boot) - Login/Registro com JWT
+# auth-crud-springboot
 
-Projeto de portfólio com autenticação completa (registro e login) usando **Spring Boot 3**, **Spring Security** e **JWT**.
-Inclui também **CRUD de usuários**, **Bean Validation**, **Swagger** e **Docker**.
+Módulo Maven da API REST de autenticação e gerenciamento de usuários (**Java 21 LTS**, **Spring Boot 4.2.1**, **SpringDoc 3.3.0**, **JaCoCo 0.8.16**).
 
-## Stack
-- Java 17
-- Spring Boot 3 (Web)
-- Spring Security (stateless)
-- JWT (JJWT)
-- Spring Data JPA + Hibernate
-- Bean Validation
-- OpenAPI / Swagger UI
-- H2 Database (DEV)
-- Docker
-
-## Rodar localmente
+## Testes e Cobertura (Maven Wrapper)
 ```bash
-mvn clean package
-mvn spring-boot:run
-```
-Swagger: http://localhost:8080/swagger-ui.html  
-H2 Console: http://localhost:8080/h2-console  
+# Linux / macOS
+./mvnw test
+./mvnw verify
 
-## Fluxo (como testar)
-1) Registrar:
+# Windows PowerShell
+.\mvnw.cmd test
+.\mvnw.cmd verify
+```
+O relatório JaCoCo é gerado em `target/site/jacoco/index.html`.
+
+## Execução Local
+Defina `APP_JWT_SECRET` com pelo menos 32 bytes (consulte o `README.md` na raiz) e execute:
 ```bash
-curl -X POST http://localhost:8080/auth/register   -H "Content-Type: application/json"   -d '{"name":"Elias","email":"elias@email.com","password":"123456"}'
+./mvnw spring-boot:run
 ```
-
-2) Login (pega token):
-```bash
-curl -X POST http://localhost:8080/auth/login   -H "Content-Type: application/json"   -d '{"email":"elias@email.com","password":"123456"}'
-```
-
-3) Usar token:
-```bash
-curl http://localhost:8080/users/me   -H "Authorization: Bearer SEU_TOKEN_AQUI"
-```
-
-## Autorização (ADMIN)
-- `/users/me` → qualquer usuário autenticado
-- CRUD de `/users` → apenas `ADMIN` (para demonstrar autorização)
-
-Para demo, todo usuário nasce como USER. Você pode mudar para ADMIN no H2 Console (DEV):
-- tabela `TB_USERS`, coluna `ROLE` -> `ADMIN`
-
-## Docker
-```bash
-mvn clean package
-docker build -t auth-crud .
-docker run --rm -p 8080:8080 auth-crud
-```
-
----
-Autor: Elias Ribeiro dos Reis
+- Saúde da aplicação: `GET http://localhost:8080/actuator/health`
+- Swagger UI: `http://localhost:8080/swagger-ui.html`
+- Console H2: **desabilitado por padrão** (`spring.h2.console.enabled=false`).

@@ -14,7 +14,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 /**
  * Config de segurança:
  * - Stateless (JWT)
- * - Libera /auth/**, swagger e H2 console
+ * - Libera /auth/**, /actuator/health e swagger; console H2 bloqueado por padrão
  */
 @Configuration
 @EnableMethodSecurity
@@ -32,11 +32,10 @@ public class SecurityConfig {
             .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
                     .requestMatchers("/auth/**").permitAll()
+                    .requestMatchers("/actuator/health").permitAll()
                     .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
-                    .requestMatchers("/h2-console/**").permitAll()
                     .anyRequest().authenticated()
-            )
-            .headers(h -> h.frameOptions(f -> f.sameOrigin()));
+            );
 
         http.addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();
