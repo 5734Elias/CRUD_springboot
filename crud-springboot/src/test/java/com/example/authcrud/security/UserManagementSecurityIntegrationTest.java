@@ -30,6 +30,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
+        "spring.datasource.url=jdbc:h2:mem:security_test_db;DB_CLOSE_DELAY=-1",
         "app.jwt.secret=k9X2mP7vQ4rT8wZ1bN6cF3hJ5sL0dG2yU4eA8iO1pM7qR9tV",
         "app.jwt.expiration-seconds=3600",
         "app.bootstrap.admin.enabled=true",

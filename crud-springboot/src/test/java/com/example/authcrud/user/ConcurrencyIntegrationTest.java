@@ -1,6 +1,7 @@
 package com.example.authcrud.user;
 
 import com.example.authcrud.exception.ConflictException;
+import com.example.authcrud.exception.NotFoundException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -19,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
 @TestPropertySource(properties = {
+        "spring.datasource.url=jdbc:h2:mem:concurrency_test_db;DB_CLOSE_DELAY=-1",
         "app.jwt.secret=k9X2mP7vQ4rT8wZ1bN6cF3hJ5sL0dG2yU4eA8iO1pM7qR9tV",
         "app.jwt.expiration-seconds=3600",
         "app.bootstrap.admin.enabled=false"
@@ -218,22 +220,22 @@ class ConcurrencyIntegrationTest {
 
         futures.add(pool.submit(() -> {
             startGate.await();
-            try { userService.updateRole(id1, Role.USER); } catch (ConflictException | OptimisticLockingFailureException ignored) {}
+            try { userService.updateRole(id1, Role.USER); } catch (ConflictException | OptimisticLockingFailureException | NotFoundException ignored) {}
             return null;
         }));
         futures.add(pool.submit(() -> {
             startGate.await();
-            try { userService.updateStatus(id2, false); } catch (ConflictException | OptimisticLockingFailureException ignored) {}
+            try { userService.updateStatus(id2, false); } catch (ConflictException | OptimisticLockingFailureException | NotFoundException ignored) {}
             return null;
         }));
         futures.add(pool.submit(() -> {
             startGate.await();
-            try { userService.delete(id1); } catch (ConflictException | OptimisticLockingFailureException ignored) {}
+            try { userService.delete(id1); } catch (ConflictException | OptimisticLockingFailureException | NotFoundException ignored) {}
             return null;
         }));
         futures.add(pool.submit(() -> {
             startGate.await();
-            try { userService.delete(id2); } catch (ConflictException | OptimisticLockingFailureException ignored) {}
+            try { userService.delete(id2); } catch (ConflictException | OptimisticLockingFailureException | NotFoundException ignored) {}
             return null;
         }));
 
