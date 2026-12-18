@@ -122,6 +122,14 @@ class UserManagementSecurityIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.status").value(400));
 
+        mockMvc.perform(post("/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"\",\"email\":\"bad\",\"password\":\"123\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.name").exists())
+                .andExpect(jsonPath("$.fieldErrors.email").exists())
+                .andExpect(jsonPath("$.fieldErrors.password").exists());
+
         // > 72 bytes UTF-8 com emoji multibyte (4 bytes por emoji -> 20 emojis = 80 bytes)
         String multibytePassword = "😀".repeat(20);
         String over72Payload = objectMapper.writeValueAsString(Map.of(
@@ -216,16 +224,33 @@ class UserManagementSecurityIntegrationTest {
         mockMvc.perform(get("/users").header("Authorization", "Bearer " + normalUser.token()))
                 .andExpect(status().isForbidden());
 
+        // USER tentando consultar, alterar ou excluir outro usuário (IDOR/BOLA) -> 403
+        mockMvc.perform(get("/users/1").header("Authorization", "Bearer " + normalUser.token()))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(delete("/users/1").header("Authorization", "Bearer " + normalUser.token()))
+                .andExpect(status().isForbidden());
+
         mockMvc.perform(patch("/users/" + normalUser.id() + "/role")
                         .header("Authorization", "Bearer " + normalUser.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"role\":\"ADMIN\"}"))
                 .andExpect(status().isForbidden());
 
+        // Paginação, filtros e validação de limites/ordenação para ADMIN
         mockMvc.perform(get("/users?page=0&size=5&sortBy=email&direction=asc&role=USER")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content", not(empty())));
+                .andExpect(jsonPath("$.content", not(empty())))
+                .andExpect(jsonPath("$.content[0].passwordHash").doesNotExist())
+                .andExpect(jsonPath("$.content[0].tokenVersion").doesNotExist())
+                .andExpect(jsonPath("$.content[0].rowVersion").doesNotExist());
+
+        mockMvc.perform(get("/users?size=101").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/users?page=-1").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/users?sortBy=passwordHash").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isBadRequest());
 
         MvcResult meRes = mockMvc.perform(get("/users/me")
                         .header("Authorization", "Bearer " + adminToken))
@@ -239,12 +264,17 @@ class UserManagementSecurityIntegrationTest {
                         .content("{\"active\":false}"))
                 .andExpect(status().isConflict());
 
-        // Desativar e depois reativar usuário comum: token antigo permanece inválido
+        // Desativar usuário comum bloqueia login (403) e reativar mantém token antigo inválido
         mockMvc.perform(patch("/users/" + normalUser.id() + "/status")
                         .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"active\":false}"))
                 .andExpect(status().isOk());
+
+        mockMvc.perform(post("/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"comum.rbac@example.com\",\"password\":\"Password123!\"}"))
+                .andExpect(status().isForbidden());
 
         mockMvc.perform(patch("/users/" + normalUser.id() + "/status")
                         .header("Authorization", "Bearer " + adminToken)

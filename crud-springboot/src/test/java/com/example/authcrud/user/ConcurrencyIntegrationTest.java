@@ -197,6 +197,60 @@ class ConcurrencyIntegrationTest {
         userRepository.deleteById(extraAdmin.getId());
     }
 
+    @Test
+    void shouldPreserveAtLeastOneActiveAdminWhenTwoAdminsAreTargetedConcurrently() throws Exception {
+        userRepository.findAll().stream()
+                .filter(u -> u.getRole() == Role.ADMIN)
+                .forEach(userRepository::delete);
+
+        User admin1 = userRepository.save(new User(
+                "Admin Um", "two.admin1@example.com", passwordEncoder.encode("AdminPass123!"), Role.ADMIN
+        ));
+        User admin2 = userRepository.save(new User(
+                "Admin Dois", "two.admin2@example.com", passwordEncoder.encode("AdminPass123!"), Role.ADMIN
+        ));
+        Long id1 = admin1.getId();
+        Long id2 = admin2.getId();
+
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        CountDownLatch startGate = new CountDownLatch(1);
+        List<Future<?>> futures = new ArrayList<>();
+
+        futures.add(pool.submit(() -> {
+            startGate.await();
+            try { userService.updateRole(id1, Role.USER); } catch (ConflictException | OptimisticLockingFailureException ignored) {}
+            return null;
+        }));
+        futures.add(pool.submit(() -> {
+            startGate.await();
+            try { userService.updateStatus(id2, false); } catch (ConflictException | OptimisticLockingFailureException ignored) {}
+            return null;
+        }));
+        futures.add(pool.submit(() -> {
+            startGate.await();
+            try { userService.delete(id1); } catch (ConflictException | OptimisticLockingFailureException ignored) {}
+            return null;
+        }));
+        futures.add(pool.submit(() -> {
+            startGate.await();
+            try { userService.delete(id2); } catch (ConflictException | OptimisticLockingFailureException ignored) {}
+            return null;
+        }));
+
+        startGate.countDown();
+        for (Future<?> f : futures) {
+            f.get(10, TimeUnit.SECONDS);
+        }
+        pool.shutdown();
+
+        long remainingActiveAdmins = userRepository.countByRoleAndActiveTrue(Role.ADMIN);
+        assertTrue(remainingActiveAdmins >= 1L, "Pelo menos 1 ADMIN ativo deve permanecer após operações simultâneas");
+
+        userRepository.findAll().stream()
+                .filter(u -> u.getEmail().startsWith("two.admin"))
+                .forEach(userRepository::delete);
+    }
+
     private static void awaitBarrier(CyclicBarrier barrier) {
         try {
             barrier.await(5, TimeUnit.SECONDS);

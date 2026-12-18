@@ -5,6 +5,7 @@ import jakarta.validation.constraints.Size;
 
 public record ChangePasswordRequest(
         @NotBlank(message = "Senha atual é obrigatória")
+        @Size(max = 128, message = "Senha atual excede o limite máximo")
         String currentPassword,
 
         @NotBlank(message = "Nova senha é obrigatória")

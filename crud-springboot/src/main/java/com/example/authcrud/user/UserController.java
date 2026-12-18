@@ -1,6 +1,7 @@
 package com.example.authcrud.user;
 
 import com.example.authcrud.common.PageResponse;
+import com.example.authcrud.security.JwtActorDetails;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -66,32 +67,45 @@ public class UserController {
 
     @PreAuthorize("hasRole('ADMIN')")
     @PutMapping("/{id}")
-    public UserResponse update(@PathVariable Long id, @Valid @RequestBody UpdateUserRequest req) {
-        return userService.update(id, req);
+    public UserResponse update(
+            Authentication authentication,
+            @PathVariable Long id,
+            @Valid @RequestBody UpdateUserRequest req
+    ) {
+        return userService.update(id, req, extractActor(authentication));
     }
 
     @PreAuthorize("hasRole('ADMIN')")
     @PatchMapping("/{id}/status")
     public UserResponse updateStatus(
+            Authentication authentication,
             @PathVariable Long id,
             @Valid @RequestBody UpdateStatusRequest req
     ) {
-        return userService.updateStatus(id, req.active());
+        return userService.updateStatus(id, req.active(), extractActor(authentication));
     }
 
     @PreAuthorize("hasRole('ADMIN')")
     @PatchMapping("/{id}/role")
     public UserResponse updateRole(
+            Authentication authentication,
             @PathVariable Long id,
             @Valid @RequestBody UpdateRoleRequest req
     ) {
-        return userService.updateRole(id, req.role());
+        return userService.updateRole(id, req.role(), extractActor(authentication));
     }
 
     @PreAuthorize("hasRole('ADMIN')")
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> delete(@PathVariable Long id) {
-        userService.delete(id);
+    public ResponseEntity<Void> delete(Authentication authentication, @PathVariable Long id) {
+        userService.delete(id, extractActor(authentication));
         return ResponseEntity.noContent().build();
+    }
+
+    private static JwtActorDetails extractActor(Authentication authentication) {
+        if (authentication != null && authentication.getDetails() instanceof JwtActorDetails details) {
+            return details;
+        }
+        return null;
     }
 }

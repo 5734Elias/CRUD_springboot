@@ -135,8 +135,57 @@ class JwtServiceTest {
                 .issuer(ISSUER).audience().add(AUDIENCE).and()
                 .subject(UUID.randomUUID().toString())
                 .claims(Map.of("uid", 1L, "role", "USER"))
+                .issuedAt(Date.from(Instant.now()))
                 .expiration(Date.from(Instant.now().plusSeconds(60)))
                 .signWith(key, Jwts.SIG.HS256).compact();
         assertThrows(JwtException.class, () -> jwtService.parseAndValidateClaims(missingVer));
+
+        // Sem issuedAt
+        String noIat = Jwts.builder()
+                .issuer(ISSUER).audience().add(AUDIENCE).and()
+                .subject(UUID.randomUUID().toString())
+                .claims(Map.of("uid", 1L, "role", "USER", "ver", 0L))
+                .expiration(Date.from(Instant.now().plusSeconds(60)))
+                .signWith(key, Jwts.SIG.HS256).compact();
+        assertThrows(JwtException.class, () -> jwtService.parseAndValidateClaims(noIat));
+
+        // Duração acima do limite máximo permitido pela política (86400s)
+        Instant now = Instant.now();
+        String overMaxDuration = Jwts.builder()
+                .issuer(ISSUER).audience().add(AUDIENCE).and()
+                .subject(UUID.randomUUID().toString())
+                .claims(Map.of("uid", 1L, "role", "USER", "ver", 0L))
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plusSeconds(90000)))
+                .signWith(key, Jwts.SIG.HS256).compact();
+        assertThrows(JwtException.class, () -> jwtService.parseAndValidateClaims(overMaxDuration));
+
+        // uid fracionário e ver fracionário / negativo
+        String fractionalUid = Jwts.builder()
+                .issuer(ISSUER).audience().add(AUDIENCE).and()
+                .subject(UUID.randomUUID().toString())
+                .claims(Map.of("uid", 1.5d, "role", "USER", "ver", 0L))
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plusSeconds(60)))
+                .signWith(key, Jwts.SIG.HS256).compact();
+        assertThrows(JwtException.class, () -> jwtService.parseAndValidateClaims(fractionalUid));
+
+        String fractionalVer = Jwts.builder()
+                .issuer(ISSUER).audience().add(AUDIENCE).and()
+                .subject(UUID.randomUUID().toString())
+                .claims(Map.of("uid", 1L, "role", "USER", "ver", 2.5d))
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plusSeconds(60)))
+                .signWith(key, Jwts.SIG.HS256).compact();
+        assertThrows(JwtException.class, () -> jwtService.parseAndValidateClaims(fractionalVer));
+
+        String negativeVer = Jwts.builder()
+                .issuer(ISSUER).audience().add(AUDIENCE).and()
+                .subject(UUID.randomUUID().toString())
+                .claims(Map.of("uid", 1L, "role", "USER", "ver", -1L))
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plusSeconds(60)))
+                .signWith(key, Jwts.SIG.HS256).compact();
+        assertThrows(JwtException.class, () -> jwtService.parseAndValidateClaims(negativeVer));
     }
 }

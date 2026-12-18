@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
@@ -20,7 +21,8 @@ import java.util.UUID;
 
 /**
  * Serviço JWT com identidade imutável (UUID publicId no subject),
- * validação estrita de issuer, audience, expiração, algoritmo HS256, uid e ver (tokenVersion).
+ * validação estrita de issuer, audience, issuedAt, expiration, duração máxima,
+ * algoritmo HS256, uid e ver (inteiros não-fracionários).
  */
 @Service
 public class JwtService {
@@ -32,6 +34,7 @@ public class JwtService {
 
     private final SecretKey key;
     private final long expirationSeconds;
+    private final long maxExpirationSeconds;
     private final String issuer;
     private final String audience;
 
@@ -45,6 +48,7 @@ public class JwtService {
         validateConfiguration(secret, expirationSeconds, maxExpirationSeconds, issuer, audience);
         this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         this.expirationSeconds = expirationSeconds;
+        this.maxExpirationSeconds = maxExpirationSeconds;
         this.issuer = issuer.trim();
         this.audience = audience.trim();
     }
@@ -115,9 +119,19 @@ public class JwtService {
         }
 
         Claims claims = jws.getPayload();
-        if (claims.getExpiration() == null) {
-            throw new JwtException("Claim expiration ausente");
+        Date issuedAt = claims.getIssuedAt();
+        Date expiration = claims.getExpiration();
+        if (issuedAt == null || expiration == null) {
+            throw new JwtException("Claims issuedAt e expiration são obrigatórias");
         }
+        if (expiration.before(issuedAt)) {
+            throw new JwtException("Claim expiration anterior a issuedAt");
+        }
+        long durationSeconds = Duration.between(issuedAt.toInstant(), expiration.toInstant()).getSeconds();
+        if (durationSeconds <= 0 || durationSeconds > maxExpirationSeconds) {
+            throw new JwtException("Duração do token excede o limite máximo permitido pela política");
+        }
+
         extractPublicId(claims);
         extractUserId(claims);
         extractTokenVersion(claims);
@@ -138,18 +152,24 @@ public class JwtService {
 
     public Long extractUserId(Claims claims) {
         Object uid = claims.get("uid");
-        if (uid instanceof Number n && n.longValue() > 0) {
-            return n.longValue();
+        if (uid instanceof Integer i && i > 0) {
+            return i.longValue();
         }
-        throw new JwtException("Claim uid ausente ou inválida");
+        if (uid instanceof Long l && l > 0) {
+            return l;
+        }
+        throw new JwtException("Claim uid ausente, fracionária ou fora dos limites");
     }
 
     public Long extractTokenVersion(Claims claims) {
         Object ver = claims.get("ver");
-        if (ver instanceof Number n && n.longValue() >= 0) {
-            return n.longValue();
+        if (ver instanceof Integer i && i >= 0) {
+            return i.longValue();
         }
-        throw new JwtException("Claim ver ausente ou inválida");
+        if (ver instanceof Long l && l >= 0) {
+            return l;
+        }
+        throw new JwtException("Claim ver ausente, fracionária ou fora dos limites");
     }
 
     public String extractRole(String token) {

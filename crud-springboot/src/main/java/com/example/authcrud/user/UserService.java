@@ -5,8 +5,10 @@ import com.example.authcrud.common.PageResponse;
 import com.example.authcrud.common.PasswordPolicy;
 import com.example.authcrud.exception.BadRequestException;
 import com.example.authcrud.exception.ConflictException;
+import com.example.authcrud.exception.ForbiddenException;
 import com.example.authcrud.exception.NotFoundException;
 import com.example.authcrud.exception.UnauthorizedException;
+import com.example.authcrud.security.JwtActorDetails;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -129,6 +131,7 @@ public class UserService {
 
     @Transactional
     public void changeOwnPassword(UUID publicId, ChangePasswordRequest req) {
+        PasswordPolicy.validateUtf8Length(req.currentPassword());
         PasswordPolicy.validateUtf8Length(req.newPassword());
 
         User u = repository.findByPublicIdForUpdate(publicId)
@@ -148,8 +151,14 @@ public class UserService {
 
     @Transactional
     public UserResponse update(Long id, UpdateUserRequest req) {
+        return update(id, req, null);
+    }
+
+    @Transactional
+    public UserResponse update(Long id, UpdateUserRequest req, JwtActorDetails actor) {
         // Ordem determinística de lock: bloqueia admins ativos primeiro para evitar deadlocks
         List<User> activeAdmins = repository.findActiveByRoleForUpdate(Role.ADMIN);
+        verifyActiveAdminActor(activeAdmins, actor);
         User u = repository.findByIdForUpdate(id)
                 .orElseThrow(() -> new NotFoundException("Usuário não encontrado"));
 
@@ -183,7 +192,13 @@ public class UserService {
 
     @Transactional
     public UserResponse updateStatus(Long id, boolean active) {
+        return updateStatus(id, active, null);
+    }
+
+    @Transactional
+    public UserResponse updateStatus(Long id, boolean active, JwtActorDetails actor) {
         List<User> activeAdmins = repository.findActiveByRoleForUpdate(Role.ADMIN);
+        verifyActiveAdminActor(activeAdmins, actor);
         User u = repository.findByIdForUpdate(id)
                 .orElseThrow(() -> new NotFoundException("Usuário não encontrado"));
 
@@ -203,7 +218,13 @@ public class UserService {
 
     @Transactional
     public UserResponse updateRole(Long id, Role newRole) {
+        return updateRole(id, newRole, null);
+    }
+
+    @Transactional
+    public UserResponse updateRole(Long id, Role newRole, JwtActorDetails actor) {
         List<User> activeAdmins = repository.findActiveByRoleForUpdate(Role.ADMIN);
+        verifyActiveAdminActor(activeAdmins, actor);
         User u = repository.findByIdForUpdate(id)
                 .orElseThrow(() -> new NotFoundException("Usuário não encontrado"));
 
@@ -223,7 +244,13 @@ public class UserService {
 
     @Transactional
     public void delete(Long id) {
+        delete(id, null);
+    }
+
+    @Transactional
+    public void delete(Long id, JwtActorDetails actor) {
         List<User> activeAdmins = repository.findActiveByRoleForUpdate(Role.ADMIN);
+        verifyActiveAdminActor(activeAdmins, actor);
         User u = repository.findByIdForUpdate(id)
                 .orElseThrow(() -> new NotFoundException("Usuário não encontrado"));
 
@@ -233,5 +260,18 @@ public class UserService {
             }
         }
         repository.delete(u);
+    }
+
+    private static void verifyActiveAdminActor(List<User> activeAdmins, JwtActorDetails actor) {
+        if (actor == null) {
+            return;
+        }
+        User actorUser = activeAdmins.stream()
+                .filter(a -> a.getPublicId().equals(actor.publicId()))
+                .findFirst()
+                .orElseThrow(() -> new ForbiddenException("Privilégios administrativos revogados ou conta inativa"));
+        if (actorUser.getTokenVersion() != actor.tokenVersion()) {
+            throw new UnauthorizedException("Sessão administrativa expirada ou invalidada");
+        }
     }
 }
