@@ -1,59 +1,31 @@
+<p align="right">
+  <strong>Português</strong> | <a href="README.en.md">English</a>
+</p>
+
 # NEXLYA User Management API (`CRUD_springboot`)
 
-API REST de autenticação e gerenciamento de usuários construída com **Java 21 LTS**, **Spring Boot 4.2.1**, **Spring Security**, **Spring Data JPA**, **JWT (`jjwt` 0.12.6)** e **SpringDoc OpenAPI 3.3.0**.
+API REST de autenticação e gerenciamento de usuários com **Java 21 LTS**, **Spring Boot 4.2.1**, **Spring Security**, **Spring Data JPA**, **JWT (`jjwt` 0.12.6)**, **ProblemDetail (RFC 9457)** e **SpringDoc OpenAPI 3.3.0**.
 
-## Stack e Ferramentas (PR A)
-- **Java:** `21 LTS` (Eclipse Temurin)
-- **Spring Boot:** `4.2.1` + Spring Boot Actuator (`/actuator/health`)
-- **OpenAPI:** `springdoc-openapi` `3.3.0`
-- **Cobertura:** JaCoCo `0.8.16`
-- **Build:** Maven Wrapper `3.3.2` (`Apache Maven 3.9.9`)
-- **Banco atual:** H2 em memória (console H2 desabilitado por padrão). *PostgreSQL + Flyway planejados para o PR C.*
+## Funcionalidades Implementadas (PR B)
+- **Autenticação:** `POST /auth/register`, `POST /auth/login` (e-mails normalizados, hash BCrypt, bloqueio de contas desativadas).
+- **Autoatendimento (`/users/me`):** consulta (`GET`), atualização segura do próprio nome (`PUT`) e troca de senha exigindo senha atual (`PATCH /users/me/password`) com invalidação imediata de tokens anteriores (`tokenVersion`).
+- **Administração (`ADMIN`):** listagem paginada/filtrada/ordenada (`GET /users`), consulta (`GET /users/{id}`), ativação/desativação (`PATCH /users/{id}/status`), alteração controlada de papel (`PATCH /users/{id}/role`) e exclusão (`DELETE /users/{id}`), com proteção transacional contra remoção/desativação/rebaixamento do último administrador ativo.
+- **Bootstrap administrativo:** controlado via `APP_BOOTSTRAP_ADMIN_ENABLED` (desabilitado por padrão, idempotente, sem credenciais fixas).
 
-## Pré-requisitos
-- **Java 21 LTS** (ou Docker)
-- Não é necessário instalar Maven globalmente (utilize `./mvnw` no Linux/macOS ou `.\mvnw.cmd` no Windows)
+## Documentação Técnica
+- [Arquitetura e Pacotes](docs/ARCHITECTURE.md)
+- [Contratos da API e Matriz de Autorização](docs/API.md)
+- [Modelo de Ameaças](docs/THREAT-MODEL.md)
+- [Política de Segurança](SECURITY.md)
+- [ADR 0001 — Java 21, Spring Boot 4 e tokenVersion](docs/ADR/0001-java21-spring-boot-4-jwt-token-version.md)
+- [Changelog](CHANGELOG.md)
 
-## Geração Segura de `APP_JWT_SECRET` (mínimo 32 bytes)
-**Linux / macOS:**
+## Execução Local (Maven Wrapper)
+Defina `APP_JWT_SECRET` (mínimo 32 bytes):
 ```bash
 export APP_JWT_SECRET="$(openssl rand -base64 48)"
-```
-
-**Windows (PowerShell):**
-```powershell
-$bytes = New-Object byte[] 48
-[System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
-$env:APP_JWT_SECRET = [Convert]::ToBase64String($bytes)
-```
-
-## Execução Local com Maven Wrapper
-**Linux / macOS:**
-```bash
 cd crud-springboot
 ./mvnw verify
 ./mvnw spring-boot:run
 ```
-
-**Windows (PowerShell):**
-```powershell
-cd crud-springboot
-.\mvnw.cmd verify
-.\mvnw.cmd spring-boot:run
-```
-
-## Execução com Docker (Java 21 Multi-stage)
-```bash
-docker build -t crud-springboot:local crud-springboot
-docker run --rm -p 8080:8080 -e APP_JWT_SECRET="$APP_JWT_SECRET" crud-springboot:local
-```
-
-## Verificação do Actuator
-```bash
-curl http://localhost:8080/actuator/health
-# Esperado: {"status":"UP"}
-```
-> **Nota:** o bootstrap administrativo controlado será implementado no PR B; não utilize promoção manual via console H2.
-
-## Segurança
-Consulte [SECURITY.md](SECURITY.md).
+*(No Windows PowerShell: `.\mvnw.cmd verify` e `.\mvnw.cmd spring-boot:run`.)*
