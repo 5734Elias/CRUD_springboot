@@ -121,7 +121,7 @@ public class UserService {
         if (normalizedName == null || normalizedName.length() < 2) {
             throw new BadRequestException("Nome deve ter pelo menos 2 caracteres");
         }
-        User u = repository.findByPublicId(publicId)
+        User u = repository.findByPublicIdForUpdate(publicId)
                 .orElseThrow(() -> new UnauthorizedException("Usuário não autenticado"));
         u.setName(normalizedName);
         return toResponse(repository.save(u));
@@ -131,7 +131,7 @@ public class UserService {
     public void changeOwnPassword(UUID publicId, ChangePasswordRequest req) {
         PasswordPolicy.validateUtf8Length(req.newPassword());
 
-        User u = repository.findByPublicId(publicId)
+        User u = repository.findByPublicIdForUpdate(publicId)
                 .orElseThrow(() -> new UnauthorizedException("Usuário não autenticado"));
 
         if (!passwordEncoder.matches(req.currentPassword(), u.getPasswordHash())) {
