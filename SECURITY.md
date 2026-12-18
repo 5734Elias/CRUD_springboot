@@ -1,10 +1,13 @@
-# Política de Segurança — CRUD Spring Boot
+# Política de Segurança — `CRUD_springboot`
 
-## Gestão de Segredos JWT
-- A aplicação exige a variável de ambiente `APP_JWT_SECRET` (mínimo de 32 bytes para HS256).
-- Não existe segredo fixo de fallback no código ou em `application.properties`.
-- A inicialização falha imediatamente (`IllegalStateException`) caso o segredo esteja ausente, curto ou contenha placeholders inseguros.
+## Controles Implementados
+- **Segredo JWT externo obrigatório:** `app.jwt.secret=${APP_JWT_SECRET}` sem fallback fixo; `JwtService` valida mínimo de 32 bytes e rejeita placeholders na inicialização.
+- **Console H2 desabilitado por padrão:** `spring.h2.console.enabled=false` e rota `/h2-console/**` removida das permissões públicas em `SecurityConfig`.
+- **Actuator restrito:** apenas `/actuator/health` exposto publicamente com `show-details=never`.
+- **Senhas:** hash com `BCryptPasswordEncoder`, nunca retornadas em respostas REST.
+- **Containerização:** `Dockerfile` multi-stage em `eclipse-temurin:21-jre-alpine` executando com usuário não-root (`appuser`), sem segredos embutidos na imagem.
 
-## Recomendações de Operação
-- Nunca versionar arquivos `.env` ou segredos reais.
-- Para uso além de laboratório local, desabilitar o console H2 (`spring.h2.console.enabled=false`), utilizar banco relacional persistente com TLS e rotacionar periodicamente `APP_JWT_SECRET`.
+## Riscos Residuais e Evoluções Planejadas
+- **Histórico Git anterior ao PR #1:** um segredo educacional de laboratório permanece no histórico anterior à correção (sem evidência de uso em produção).
+- **PR B (próxima etapa):** `ProblemDetail` (RFC 9457), bootstrap administrativo controlado, proteção do último administrador ativo, revalidação/invalidação de JWT após perda de privilégio ou alteração de senha.
+- **PR C (futura etapa):** persistência em PostgreSQL + Flyway + Docker Compose.

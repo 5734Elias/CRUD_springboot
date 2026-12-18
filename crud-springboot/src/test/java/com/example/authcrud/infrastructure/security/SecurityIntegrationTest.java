@@ -11,6 +11,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -46,9 +47,14 @@ class SecurityIntegrationTest {
     void shouldExposeActuatorHealthWithoutDetailsAndRestrictOtherActuatorEndpoints() throws Exception {
         mockMvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("UP"));
+                .andExpect(jsonPath("$.status").value("UP"))
+                .andExpect(jsonPath("$.components").doesNotExist());
 
         mockMvc.perform(get("/actuator/env"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/actuator/beans"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/actuator/mappings"))
                 .andExpect(status().isForbidden());
     }
 
@@ -80,5 +86,10 @@ class SecurityIntegrationTest {
         mockMvc.perform(get("/users")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isForbidden());
+
+        // Console H2 deve permanecer bloqueado mesmo para usuários autenticados
+        mockMvc.perform(get("/h2-console")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(result -> assertNotEquals(200, result.getResponse().getStatus()));
     }
 }
