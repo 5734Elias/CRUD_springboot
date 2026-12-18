@@ -7,8 +7,10 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.UUID;
+
 /**
- * Endpoints de gerenciamento de perfil próprio e administração de usuários.
+ * Endpoints de gerenciamento de perfil próprio (por publicId imutável) e administração de usuários.
  */
 @RestController
 @RequestMapping("/users")
@@ -22,7 +24,7 @@ public class UserController {
 
     @GetMapping("/me")
     public UserResponse me(Authentication authentication) {
-        return userService.getOwnProfile(authentication.getName());
+        return userService.getOwnProfile(UUID.fromString(authentication.getName()));
     }
 
     @PutMapping("/me")
@@ -30,7 +32,7 @@ public class UserController {
             Authentication authentication,
             @Valid @RequestBody UpdateProfileRequest req
     ) {
-        return userService.updateOwnProfile(authentication.getName(), req);
+        return userService.updateOwnProfile(UUID.fromString(authentication.getName()), req);
     }
 
     @PatchMapping("/me/password")
@@ -38,7 +40,7 @@ public class UserController {
             Authentication authentication,
             @Valid @RequestBody ChangePasswordRequest req
     ) {
-        userService.changeOwnPassword(authentication.getName(), req);
+        userService.changeOwnPassword(UUID.fromString(authentication.getName()), req);
         return ResponseEntity.noContent().build();
     }
 

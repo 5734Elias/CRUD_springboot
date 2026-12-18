@@ -2,6 +2,7 @@ package com.example.authcrud.user;
 
 import com.example.authcrud.common.EmailNormalizer;
 import com.example.authcrud.common.PageResponse;
+import com.example.authcrud.common.PasswordPolicy;
 import com.example.authcrud.exception.BadRequestException;
 import com.example.authcrud.exception.ConflictException;
 import com.example.authcrud.exception.NotFoundException;
@@ -19,10 +20,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 /**
- * Serviço transacional de usuários com proteção contra escalada de privilégios
- * e proteção contra remoção/desativação/rebaixamento do último administrador ativo.
+ * Serviço transacional de usuários com identidade imutável (publicId),
+ * locks determinísticos para proteção do último ADMIN ativo e invalidação de JWT via tokenVersion.
  */
 @Service
 public class UserService {
@@ -41,6 +43,7 @@ public class UserService {
     public UserResponse toResponse(User u) {
         return new UserResponse(
                 u.getId(),
+                u.getPublicId(),
                 u.getName(),
                 u.getEmail(),
                 u.getRole(),
@@ -106,23 +109,29 @@ public class UserService {
     }
 
     @Transactional(readOnly = true)
-    public UserResponse getOwnProfile(String email) {
-        User u = repository.findByEmail(EmailNormalizer.normalize(email))
+    public UserResponse getOwnProfile(UUID publicId) {
+        User u = repository.findByPublicId(publicId)
                 .orElseThrow(() -> new UnauthorizedException("Usuário não autenticado"));
         return toResponse(u);
     }
 
     @Transactional
-    public UserResponse updateOwnProfile(String email, UpdateProfileRequest req) {
-        User u = repository.findByEmail(EmailNormalizer.normalize(email))
+    public UserResponse updateOwnProfile(UUID publicId, UpdateProfileRequest req) {
+        String normalizedName = PasswordPolicy.normalizeName(req.name());
+        if (normalizedName == null || normalizedName.length() < 2) {
+            throw new BadRequestException("Nome deve ter pelo menos 2 caracteres");
+        }
+        User u = repository.findByPublicId(publicId)
                 .orElseThrow(() -> new UnauthorizedException("Usuário não autenticado"));
-        u.setName(req.name().trim());
+        u.setName(normalizedName);
         return toResponse(repository.save(u));
     }
 
     @Transactional
-    public void changeOwnPassword(String email, ChangePasswordRequest req) {
-        User u = repository.findByEmail(EmailNormalizer.normalize(email))
+    public void changeOwnPassword(UUID publicId, ChangePasswordRequest req) {
+        PasswordPolicy.validateUtf8Length(req.newPassword());
+
+        User u = repository.findByPublicId(publicId)
                 .orElseThrow(() -> new UnauthorizedException("Usuário não autenticado"));
 
         if (!passwordEncoder.matches(req.currentPassword(), u.getPasswordHash())) {
@@ -139,22 +148,33 @@ public class UserService {
 
     @Transactional
     public UserResponse update(Long id, UpdateUserRequest req) {
-        User u = repository.findById(id).orElseThrow(() -> new NotFoundException("Usuário não encontrado"));
-        String normalizedEmail = EmailNormalizer.normalize(req.email());
+        // Ordem determinística de lock: bloqueia admins ativos primeiro para evitar deadlocks
+        List<User> activeAdmins = repository.findActiveByRoleForUpdate(Role.ADMIN);
+        User u = repository.findByIdForUpdate(id)
+                .orElseThrow(() -> new NotFoundException("Usuário não encontrado"));
 
-        if (!u.getEmail().equals(normalizedEmail) && repository.existsByEmail(normalizedEmail)) {
+        String normalizedEmail = EmailNormalizer.normalize(req.email());
+        String normalizedName = PasswordPolicy.normalizeName(req.name());
+        if (normalizedName == null || normalizedName.length() < 2) {
+            throw new BadRequestException("Nome deve ter pelo menos 2 caracteres");
+        }
+
+        boolean emailChanged = !u.getEmail().equals(normalizedEmail);
+        if (emailChanged && repository.existsByEmail(normalizedEmail)) {
             throw new ConflictException("Já existe um usuário com este e-mail");
         }
 
+        boolean roleChanged = u.getRole() != req.role();
         if (u.getRole() == Role.ADMIN && u.isActive() && req.role() != Role.ADMIN) {
-            ensureNotLastActiveAdmin("Não é permitido rebaixar o último administrador ativo");
+            if (activeAdmins.size() <= 1) {
+                throw new ConflictException("Não é permitido rebaixar o último administrador ativo");
+            }
         }
 
-        boolean roleChanged = u.getRole() != req.role();
-        u.setName(req.name().trim());
+        u.setName(normalizedName);
         u.setEmail(normalizedEmail);
         u.setRole(req.role());
-        if (roleChanged) {
+        if (roleChanged || emailChanged) {
             u.incrementTokenVersion();
         }
 
@@ -163,10 +183,14 @@ public class UserService {
 
     @Transactional
     public UserResponse updateStatus(Long id, boolean active) {
-        User u = repository.findById(id).orElseThrow(() -> new NotFoundException("Usuário não encontrado"));
+        List<User> activeAdmins = repository.findActiveByRoleForUpdate(Role.ADMIN);
+        User u = repository.findByIdForUpdate(id)
+                .orElseThrow(() -> new NotFoundException("Usuário não encontrado"));
 
         if (u.getRole() == Role.ADMIN && u.isActive() && !active) {
-            ensureNotLastActiveAdmin("Não é permitido desativar o último administrador ativo");
+            if (activeAdmins.size() <= 1) {
+                throw new ConflictException("Não é permitido desativar o último administrador ativo");
+            }
         }
 
         if (u.isActive() != active) {
@@ -179,10 +203,14 @@ public class UserService {
 
     @Transactional
     public UserResponse updateRole(Long id, Role newRole) {
-        User u = repository.findById(id).orElseThrow(() -> new NotFoundException("Usuário não encontrado"));
+        List<User> activeAdmins = repository.findActiveByRoleForUpdate(Role.ADMIN);
+        User u = repository.findByIdForUpdate(id)
+                .orElseThrow(() -> new NotFoundException("Usuário não encontrado"));
 
         if (u.getRole() == Role.ADMIN && u.isActive() && newRole != Role.ADMIN) {
-            ensureNotLastActiveAdmin("Não é permitido rebaixar o último administrador ativo");
+            if (activeAdmins.size() <= 1) {
+                throw new ConflictException("Não é permitido rebaixar o último administrador ativo");
+            }
         }
 
         if (u.getRole() != newRole) {
@@ -195,17 +223,15 @@ public class UserService {
 
     @Transactional
     public void delete(Long id) {
-        User u = repository.findById(id).orElseThrow(() -> new NotFoundException("Usuário não encontrado"));
+        List<User> activeAdmins = repository.findActiveByRoleForUpdate(Role.ADMIN);
+        User u = repository.findByIdForUpdate(id)
+                .orElseThrow(() -> new NotFoundException("Usuário não encontrado"));
+
         if (u.getRole() == Role.ADMIN && u.isActive()) {
-            ensureNotLastActiveAdmin("Não é permitido excluir o último administrador ativo");
+            if (activeAdmins.size() <= 1) {
+                throw new ConflictException("Não é permitido excluir o último administrador ativo");
+            }
         }
         repository.delete(u);
-    }
-
-    private void ensureNotLastActiveAdmin(String message) {
-        List<User> activeAdmins = repository.findActiveByRoleForUpdate(Role.ADMIN);
-        if (activeAdmins.size() <= 1) {
-            throw new ConflictException(message);
-        }
     }
 }

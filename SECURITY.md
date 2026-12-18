@@ -1,13 +1,15 @@
 # Política de Segurança — `CRUD_springboot`
 
 ## Controles Implementados
-- **Segredo JWT externo obrigatório:** `app.jwt.secret=${APP_JWT_SECRET}` sem fallback fixo; `JwtService` valida mínimo de 32 bytes e rejeita placeholders na inicialização.
-- **Console H2 desabilitado por padrão:** `spring.h2.console.enabled=false` e rota `/h2-console/**` removida das permissões públicas em `SecurityConfig`.
-- **Actuator restrito:** apenas `/actuator/health` exposto publicamente com `show-details=never`.
-- **Senhas:** hash com `BCryptPasswordEncoder`, nunca retornadas em respostas REST.
-- **Containerização:** `Dockerfile` multi-stage em `eclipse-temurin:21-jre-alpine` executando com usuário não-root (`appuser`), sem segredos embutidos na imagem.
+- **Identidade imutável no JWT (`publicId` UUID):** `sub` usa `UUID` imutável (não reutilizável após exclusão de conta ou reinício de sequência), com validação estrita de `iss`, `aud`, `exp`, `alg=HS256`, `uid` e `ver` (`tokenVersion`).
+- **Invalidação imediata de sessões (`tokenVersion`):** alterada automaticamente em troca de senha, troca de e-mail, alteração de papel e desativação de conta.
+- **Comportamento fail-closed:** `JwtAuthenticationFilter` diferencia tokens inválidos (`401`) de falhas operacionais no banco (`503`), nunca registrando tokens, senhas ou hashes em logs.
+- **Concorrência transacional:** `@Version rowVersion` independente de `tokenVersion` (conflitos retornam `409 Conflict` via `ProblemDetail`) e locks determinísticos para proteger o último `ADMIN` ativo.
+- **BCrypt & Validação:** senhas validadas contra o limite de 72 bytes UTF-8 do BCrypt; prevenção de *mass assignment* e escalada de privilégios.
+- **Bootstrap administrativo:** desabilitado por padrão, sem credenciais fixas, serializado e idempotente; nunca promove `USER` existente nem redefine senha silenciosamente.
+- **Console H2 e Actuator:** H2 desabilitado por padrão; Actuator expõe apenas `/actuator/health` (`show-details=never`).
 
-## Riscos Residuais e Evoluções Planejadas
+## Limitações Conhecidas e Próximas Etapas
+- **Rate limiting:** controle contra abuso/força bruta planejado para etapas futuras (não implementado nesta versão).
+- **H2 em memória:** os testes de concorrência atuais validam o comportamento no H2 e serão obrigatoriamente revalidados no **PostgreSQL com Testcontainers** no **PR C**.
 - **Histórico Git anterior ao PR #1:** um segredo educacional de laboratório permanece no histórico anterior à correção (sem evidência de uso em produção).
-- **PR B (próxima etapa):** `ProblemDetail` (RFC 9457), bootstrap administrativo controlado, proteção do último administrador ativo, revalidação/invalidação de JWT após perda de privilégio ou alteração de senha.
-- **PR C (futura etapa):** persistência em PostgreSQL + Flyway + Docker Compose.

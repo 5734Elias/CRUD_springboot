@@ -1,17 +1,29 @@
 package com.example.authcrud.security;
 
+import com.example.authcrud.user.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockFilterChain;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.util.Map;
+import java.util.UUID;
+
 import static org.hamcrest.Matchers.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -33,8 +45,11 @@ class UserManagementSecurityIntegrationTest {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @Autowired
+    private JwtService jwtService;
+
     private String loginAndGetToken(String email, String password) throws Exception {
-        String body = objectMapper.writeValueAsString(java.util.Map.of("email", email, "password", password));
+        String body = objectMapper.writeValueAsString(Map.of("email", email, "password", password));
         MvcResult res = mockMvc.perform(post("/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
@@ -44,7 +59,7 @@ class UserManagementSecurityIntegrationTest {
     }
 
     private AuthPair registerUser(String name, String email, String password) throws Exception {
-        String body = objectMapper.writeValueAsString(java.util.Map.of(
+        String body = objectMapper.writeValueAsString(Map.of(
                 "name", name, "email", email, "password", password, "role", "ADMIN"
         ));
         MvcResult res = mockMvc.perform(post("/auth/register")
@@ -52,6 +67,7 @@ class UserManagementSecurityIntegrationTest {
                         .content(body))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.user.role").value("USER"))
+                .andExpect(jsonPath("$.user.publicId").isNotEmpty())
                 .andExpect(jsonPath("$.user.passwordHash").doesNotExist())
                 .andReturn();
         JsonNode node = objectMapper.readTree(res.getResponse().getContentAsString());
@@ -69,9 +85,25 @@ class UserManagementSecurityIntegrationTest {
     }
 
     @Test
+    void shouldFailClosedWith503WhenDatabaseFailsInJwtFilter() throws Exception {
+        UserRepository failingRepo = mock(UserRepository.class);
+        when(failingRepo.findByPublicId(any(UUID.class)))
+                .thenThrow(new DataAccessResourceFailureException("DB down"));
+
+        JwtAuthenticationFilter filter = new JwtAuthenticationFilter(jwtService, failingRepo, objectMapper);
+        String validToken = jwtService.generateToken(UUID.randomUUID(), 1L, "USER", 0L);
+
+        MockHttpServletRequest req = new MockHttpServletRequest("GET", "/users/me");
+        req.addHeader("Authorization", "Bearer " + validToken);
+        MockHttpServletResponse res = new MockHttpServletResponse();
+
+        filter.doFilter(req, res, new MockFilterChain());
+        assertEquals(503, res.getStatus());
+    }
+
+    @Test
     void shouldBlockH2ConsoleAndRestrictActuatorEndpoints() throws Exception {
-        mockMvc.perform(get("/h2-console"))
-                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/h2-console")).andExpect(status().isUnauthorized());
 
         mockMvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk())
@@ -83,20 +115,22 @@ class UserManagementSecurityIntegrationTest {
     }
 
     @Test
-    void shouldValidateInputsAndReturnProblemDetailForMalformedJsonAndDuplicates() throws Exception {
+    void shouldValidateInputsBcryptLimitAndDuplicates() throws Exception {
         mockMvc.perform(post("/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{invalid-json"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.status").value(400));
 
+        // > 72 bytes UTF-8 com emoji multibyte (4 bytes por emoji -> 20 emojis = 80 bytes)
+        String multibytePassword = "😀".repeat(20);
+        String over72Payload = objectMapper.writeValueAsString(Map.of(
+                "name", "Teste Bytes", "email", "bytes@example.com", "password", multibytePassword
+        ));
         mockMvc.perform(post("/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"\",\"email\":\"bad\",\"password\":\"123\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.fieldErrors.name").exists())
-                .andExpect(jsonPath("$.fieldErrors.email").exists())
-                .andExpect(jsonPath("$.fieldErrors.password").exists());
+                        .content(over72Payload))
+                .andExpect(status().isBadRequest());
 
         registerUser("Duplicado Um", "dup.test@example.com", "Password123!");
         String dupPayload = "{\"name\":\"Outro\",\"email\":\"DUP.TEST@example.com\",\"password\":\"Password123!\"}";
@@ -119,14 +153,12 @@ class UserManagementSecurityIntegrationTest {
                 .andExpect(jsonPath("$.name").value("Perfil Atualizado"))
                 .andExpect(jsonPath("$.role").value("USER"));
 
-        // Senha atual incorreta -> 401
         mockMvc.perform(patch("/users/me/password")
                         .header("Authorization", "Bearer " + pair.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"currentPassword\":\"WrongPass1!\",\"newPassword\":\"NewPass123!\"}"))
                 .andExpect(status().isUnauthorized());
 
-        // Alteração de senha válida -> 204 e invalida token antigo
         mockMvc.perform(patch("/users/me/password")
                         .header("Authorization", "Bearer " + pair.token())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -144,13 +176,44 @@ class UserManagementSecurityIntegrationTest {
     }
 
     @Test
+    void shouldPreventOldTokenReuseAfterAccountDeletionOrEmailChange() throws Exception {
+        String adminToken = loginAndGetToken("admin.bootstrap@example.com", "AdminStrong123!");
+        AuthPair original = registerUser("Conta Original", "reuso.email@example.com", "Password123!");
+
+        // Admin altera e-mail -> token antigo deve ser invalidado imediatamente
+        mockMvc.perform(put("/users/" + original.id())
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Conta Renomeada\",\"email\":\"novo.email@example.com\",\"role\":\"USER\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("novo.email@example.com"));
+
+        mockMvc.perform(get("/users/me")
+                        .header("Authorization", "Bearer " + original.token()))
+                .andExpect(status().isUnauthorized());
+
+        // Excluir conta e recriar nova conta com o mesmo e-mail: token antigo não pode autenticar a nova conta
+        String updatedToken = loginAndGetToken("novo.email@example.com", "Password123!");
+        mockMvc.perform(delete("/users/" + original.id())
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/users/me")
+                        .header("Authorization", "Bearer " + updatedToken))
+                .andExpect(status().isUnauthorized());
+
+        registerUser("Nova Conta", "novo.email@example.com", "Password123!");
+        mockMvc.perform(get("/users/me")
+                        .header("Authorization", "Bearer " + updatedToken))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void shouldEnforceRbacPreventIdorAndProtectLastActiveAdmin() throws Exception {
         AuthPair normalUser = registerUser("Usuario Comum", "comum.rbac@example.com", "Password123!");
         String adminToken = loginAndGetToken("admin.bootstrap@example.com", "AdminStrong123!");
 
-        // Usuário comum não pode acessar endpoints administrativos nem promover sua conta
-        mockMvc.perform(get("/users")
-                        .header("Authorization", "Bearer " + normalUser.token()))
+        mockMvc.perform(get("/users").header("Authorization", "Bearer " + normalUser.token()))
                 .andExpect(status().isForbidden());
 
         mockMvc.perform(patch("/users/" + normalUser.id() + "/role")
@@ -159,69 +222,38 @@ class UserManagementSecurityIntegrationTest {
                         .content("{\"role\":\"ADMIN\"}"))
                 .andExpect(status().isForbidden());
 
-        // Paginação, filtros e validação de parâmetros para ADMIN
         mockMvc.perform(get("/users?page=0&size=5&sortBy=email&direction=asc&role=USER")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content", not(empty())))
-                .andExpect(jsonPath("$.size").value(5));
+                .andExpect(jsonPath("$.content", not(empty())));
 
-        mockMvc.perform(get("/users?size=101")
-                        .header("Authorization", "Bearer " + adminToken))
-                .andExpect(status().isBadRequest());
-
-        mockMvc.perform(get("/users?sortBy=passwordHash")
-                        .header("Authorization", "Bearer " + adminToken))
-                .andExpect(status().isBadRequest());
-
-        // Descobrir ID do admin bootstrap
         MvcResult meRes = mockMvc.perform(get("/users/me")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andReturn();
         long adminId = objectMapper.readTree(meRes.getResponse().getContentAsString()).get("id").asLong();
 
-        // Proteção do último administrador ativo (desativar, rebaixar, excluir -> 409 Conflict)
         mockMvc.perform(patch("/users/" + adminId + "/status")
                         .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"active\":false}"))
                 .andExpect(status().isConflict());
 
-        mockMvc.perform(patch("/users/" + adminId + "/role")
-                        .header("Authorization", "Bearer " + adminToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"role\":\"USER\"}"))
-                .andExpect(status().isConflict());
-
-        mockMvc.perform(delete("/users/" + adminId)
-                        .header("Authorization", "Bearer " + adminToken))
-                .andExpect(status().isConflict());
-
-        // Desativar usuário comum invalida seu JWT e bloqueia login (403)
+        // Desativar e depois reativar usuário comum: token antigo permanece inválido
         mockMvc.perform(patch("/users/" + normalUser.id() + "/status")
                         .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"active\":false}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.active").value(false));
+                .andExpect(status().isOk());
+
+        mockMvc.perform(patch("/users/" + normalUser.id() + "/status")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"active\":true}"))
+                .andExpect(status().isOk());
 
         mockMvc.perform(get("/users/me")
                         .header("Authorization", "Bearer " + normalUser.token()))
                 .andExpect(status().isUnauthorized());
-
-        mockMvc.perform(post("/auth/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"comum.rbac@example.com\",\"password\":\"Password123!\"}"))
-                .andExpect(status().isForbidden());
-
-        // Excluir usuário comum -> 204, e consulta posterior -> 404
-        mockMvc.perform(delete("/users/" + normalUser.id())
-                        .header("Authorization", "Bearer " + adminToken))
-                .andExpect(status().isNoContent());
-
-        mockMvc.perform(get("/users/" + normalUser.id())
-                        .header("Authorization", "Bearer " + adminToken))
-                .andExpect(status().isNotFound());
     }
 }

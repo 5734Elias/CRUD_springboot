@@ -14,6 +14,7 @@ public record RegisterRequest(
 
         @NotBlank(message = "E-mail é obrigatório")
         @Email(message = "E-mail inválido")
+        @Size(max = 160, message = "E-mail excede o limite de 160 caracteres")
         String email,
 
         @NotBlank(message = "Senha é obrigatória")

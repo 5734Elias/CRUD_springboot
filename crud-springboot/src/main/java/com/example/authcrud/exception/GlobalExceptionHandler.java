@@ -2,6 +2,8 @@ package com.example.authcrud.exception;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -20,7 +22,7 @@ import java.util.Map;
 
 /**
  * Handler global padronizado conforme RFC 9457 (ProblemDetail).
- * Não expõe stack traces nem detalhes internos nas respostas.
+ * Trata conflitos otimistas/pessimistas como 409 Conflict e nunca expõe stack traces.
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -69,9 +71,21 @@ public class GlobalExceptionHandler {
         return buildProblem(HttpStatus.NOT_FOUND, msg, req);
     }
 
-    @ExceptionHandler({ConflictException.class, DataIntegrityViolationException.class})
+    @ExceptionHandler({
+            ConflictException.class,
+            DataIntegrityViolationException.class,
+            OptimisticLockingFailureException.class,
+            PessimisticLockingFailureException.class
+    })
     public ProblemDetail handleConflict(Exception ex, HttpServletRequest req) {
-        String msg = ex instanceof ConflictException ? ex.getMessage() : "Conflito de integridade dos dados";
+        String msg;
+        if (ex instanceof ConflictException) {
+            msg = ex.getMessage();
+        } else if (ex instanceof OptimisticLockingFailureException || ex instanceof PessimisticLockingFailureException) {
+            msg = "Conflito de atualização concorrente. Recarregue os dados e tente novamente.";
+        } else {
+            msg = "Conflito de integridade dos dados";
+        }
         return buildProblem(HttpStatus.CONFLICT, msg, req);
     }
 
